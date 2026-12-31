@@ -76,6 +76,8 @@ public class main extends javax.swing.JFrame {
     static boolean legacy = false;
     int previ = 1;
     String bashCommand;
+    String debPath = null;
+    boolean usePkexec = false;
 
     /**
      * Creates new form main
@@ -294,7 +296,7 @@ public class main extends javax.swing.JFrame {
             if (currentThread != null) {
                 currentThread.interrupt();
             }
-            status.setText("dpkg --configure -a needs your permition...");
+            status.setText("dpkg --configure -a needs your permision...");
             Process fix = new ProcessBuilder("bash", "-c", "dpkg --configure -a").start();
 
             fix.waitFor();
@@ -389,6 +391,7 @@ public class main extends javax.swing.JFrame {
         helpm.setEnabled(state);
         categories.setEnabled(state);
         categories2.setEnabled(state);
+        insertdeb.setEnabled(state);
         KeyboardFocusManager.getCurrentKeyboardFocusManager().clearGlobalFocusOwner();
     }
 
@@ -495,9 +498,9 @@ public class main extends javax.swing.JFrame {
             String iconName = name.toLowerCase();
             String path;
             if (!possible.equals("N/A")) {
-                path = "/usr/share/icons/" + theme + "/16x16/apps/" + possible + ".png";
+                path = "/usr/share/icons/hicolor/16x16/apps/" + possible + ".png";
             } else {
-                path = "/usr/share/icons/" + theme + "/16x16/apps/" + iconName + ".png";
+                path = "/usr/share/icons/hicolor/16x16/apps/" + iconName + ".png";
             }
 
             File f = new File(path);
@@ -534,6 +537,7 @@ public class main extends javax.swing.JFrame {
             status.setText("Listing packages...");
             try {
                 String cat = mapCategory(category);
+
                 String bashCommand
                         = "installed=$(dpkg -l | awk '/^ii/ {print $2}'); "
                         + "count=0; "
@@ -564,7 +568,7 @@ public class main extends javax.swing.JFrame {
                         + "        [ -z \"$icon\" ] && icon=\"N/A\"; "
                         + "        echo \"(${pretty})[${desc}]{${arch}}<${icon}>?${pkg}?\"; "
                         + "        count=$((count+1)); "
-                        + "        [ $count -ge " + prefs.getInt("limit", 500) + " ] && break; "
+                        + "        [ $count -ge " + prefs.getInt("limit", 100) + " ] && break; "
                         + "    fi; "
                         + "done";
 
@@ -572,7 +576,7 @@ public class main extends javax.swing.JFrame {
                 currentProcess = pb.start();
                 BufferedReader reader = new BufferedReader(new InputStreamReader(currentProcess.getInputStream()));
                 String line;
-                int totalLines = prefs.getInt("limit", 500);
+                int totalLines = prefs.getInt("limit", 100);
                 int currentLine = 0;
                 List<String> results = new ArrayList<>();
                 while (!cancelListing && (line = reader.readLine()) != null) {
@@ -582,8 +586,8 @@ public class main extends javax.swing.JFrame {
                     SwingUtilities.invokeLater(() -> jProgressBar1.setValue(progress));
                     allmodel = (DefaultTableModel) localpackages.getModel();
 
-                    String name = line.replaceAll(".*\\(([^)]*)\\).*", "$1");
-                    if (line.replaceAll(".*\\(([^)]*)\\).*", "$1").isEmpty()) {
+                    String name = line.replaceAll("^\\((.*?)\\)\\[.*", "$1");
+                    if (line.replaceAll("^\\((.*?)\\)\\[.*", "$1").isEmpty()) {
                         name = "unknown";
                     }
 
@@ -691,7 +695,7 @@ public class main extends javax.swing.JFrame {
                         + "        [ -z \"$icon\" ] && icon=\"N/A\"; "
                         + "        echo \"(${pretty})[${desc}]{${arch}}<${icon}>?${pkg}?\"; "
                         + "        count=$((count+1)); "
-                        + "        [ $count -ge " + prefs.getInt("limit", 500) + " ] && break; "
+                        + "        [ $count -ge " + prefs.getInt("limit", 100) + " ] && break; "
                         + "    fi; "
                         + "done";
 
@@ -699,7 +703,7 @@ public class main extends javax.swing.JFrame {
                 currentProcess = pb.start();
                 BufferedReader reader = new BufferedReader(new InputStreamReader(currentProcess.getInputStream()));
                 String line;
-                int totalLines = prefs.getInt("limit", 500);
+                int totalLines = prefs.getInt("limit", 100);
                 int currentLine = 0;
                 List<String> results = new ArrayList<>();
                 while (!cancelListing && (line = reader.readLine()) != null) {
@@ -709,8 +713,8 @@ public class main extends javax.swing.JFrame {
                     SwingUtilities.invokeLater(() -> jProgressBar1.setValue(progress));
                     allmodel = (DefaultTableModel) onlinepackages.getModel();
 
-                    String name = line.replaceAll(".*\\(([^)]*)\\).*", "$1");
-                    if (line.replaceAll(".*\\(([^)]*)\\).*", "$1").isEmpty()) {
+                    String name = line.replaceAll("^\\((.*?)\\)\\[.*", "$1");
+                    if (line.replaceAll("^\\((.*?)\\)\\[.*", "$1").isEmpty()) {
                         name = "unknown";
                     }
 
@@ -834,8 +838,8 @@ public class main extends javax.swing.JFrame {
                     SwingUtilities.invokeLater(() -> jProgressBar1.setValue(progress));
                     DefaultTableModel smodel = (DefaultTableModel) curTable.getModel();
 
-                    String name = line.replaceAll(".*\\(([^)]*)\\).*", "$1");
-                    if (line.replaceAll(".*\\(([^)]*)\\).*", "$1").isEmpty()) {
+                    String name = line.replaceAll("^\\((.*?)\\)\\[.*", "$1");
+                    if (line.replaceAll("^\\((.*?)\\)\\[.*", "$1").isEmpty()) {
                         name = "unknown";
                     }
 
@@ -1096,10 +1100,14 @@ public class main extends javax.swing.JFrame {
                             = "env DEBIAN_FRONTEND=noninteractive "
                             + "add-apt-repository -r -y " + rp;
                 } else {
+                    String prefix = usePkexec ? "pkexec " : "";
+                    String target = (arg.equals("install") && debPath != null)
+                            ? "\"" + debPath.replace("\"", "\\\"") + "\""
+                            : (arg.equals("remove") ? getCheckedLocal() : getChecked());
                     bashCommand
-                            = "env DEBIAN_FRONTEND=noninteractive "
+                            = prefix + "env DEBIAN_FRONTEND=noninteractive "
                             + "apt-get " + arg + " -y -o APT::Status-Fd=1 "
-                            + (arg.equals("remove") ? getCheckedLocal() : getChecked());
+                            + target;
                 }
                 ProcessBuilder pb = new ProcessBuilder("bash", "-c", bashCommand);
                 pb.redirectErrorStream(true);
@@ -1183,14 +1191,15 @@ public class main extends javax.swing.JFrame {
                 }
                 initModelListener();
                 lock_ops(true);
+               
                 SwingUtilities.invokeLater(() -> {
                     if (logtext.getText().contains("E:")) {
-                        log += "<font color='red'>Oparation failed...</font><br>";
+                        log += "<font color='red'>Operation failed...</font><br>";
                         logtext.setText("<html>" + log + "</html>");
                         logtext.revalidate();
                         logtext.repaint();
                     } else {
-                        log += "<font color='#006400'>Oparation finished...</font><br>";
+                        log += "<font color='#006400'>Operation finished...</font><br>";
                         logtext.setText("<html>" + log + "</html>");
                         logtext.revalidate();
                         logtext.repaint();
@@ -1199,6 +1208,8 @@ public class main extends javax.swing.JFrame {
                         scrolllog();
                     });
                 });
+                debPath = null;
+                usePkexec = true;
 
             }
         }).start();
@@ -1265,17 +1276,18 @@ public class main extends javax.swing.JFrame {
     public main(String[] args) throws Exception, IOException, ClassNotFoundException, InstantiationException, IllegalAccessException, UnsupportedLookAndFeelException, java.lang.Exception {
         int mode;
         int limit = 300;
-        int listingLimit = prefs.getInt("limit", 500); // default 500
+        int listingLimit = prefs.getInt("limit", 100); // default 500
 
         // if (isDpkgRunning()) {
         //System.exit(0);
         // }
         setDefaultCloseOperation(JFrame.DO_NOTHING_ON_CLOSE);
-        if (args.length > 0 && "-legacyui".equals(args[0])) {
+        List<String> argList = Arrays.asList(args);
+        if (argList.contains("-legacyui")) {
             make_motif_light();
             disable_cde_border();
             mode = 1;
-        } else if (args.length > 0 && "-forcegtk".equals(args[0])) {
+        } else if (argList.contains("-forcegtk")) {
             UIManager.setLookAndFeel("com.sun.java.swing.plaf.gtk.GTKLookAndFeel");
             fixgtkfont();
             mode = 2;
@@ -1296,7 +1308,6 @@ public class main extends javax.swing.JFrame {
             UIManager.put("TabbedPane.contentBorderInsets", new Insets(0, 0, 0, 0));
             UIManager.put("List.selectionInactiveBackground", new Color(211, 211, 211));
             UIManager.put("List.selectionInactiveForeground", Color.BLACK);
-
             FlatLightLaf.setup();
             fixgtkfont();
         }
@@ -1344,7 +1355,32 @@ public class main extends javax.swing.JFrame {
         }
         this.setLocationRelativeTo(null);
         SwingUtilities.invokeLater(() -> {
-            categories.setSelectedIndex(1);
+            insertdeb.addActionListener(evt -> insertdebActionPerformed(evt));
+
+            for (String arg : args) {
+                if ("-legacyui".equals(arg) || "-forcegtk".equals(arg)) {
+                    continue;
+                }
+                File f = new File(arg);
+                if (!arg.toLowerCase().endsWith(".deb") || !f.exists() || !f.isFile()) {
+                    JOptionPane.showMessageDialog(this, "Cannot read such file, expected a .deb extension", "Invalid file opened", JOptionPane.ERROR_MESSAGE);
+                    break;
+                }
+                debPath = f.getAbsolutePath();
+                usePkexec = true;
+                break;
+            }
+
+            if (debPath != null) {
+                insertdeb.setEnabled(true);
+                final String startupDeb = debPath;
+                SwingUtilities.invokeLater(() -> openDebDialog(startupDeb));
+            } else {
+                SwingUtilities.invokeLater(() -> {
+                    categories.setSelectedIndex(1);
+                });
+            }
+
         });
 
         jToolBar1.setFloatable(false);
@@ -1416,6 +1452,7 @@ public class main extends javax.swing.JFrame {
         filem = new javax.swing.JMenu();
         installopt = new javax.swing.JMenuItem();
         rmopt = new javax.swing.JMenuItem();
+        insertdeb = new javax.swing.JMenuItem();
         refreshopt = new javax.swing.JMenuItem();
         updateopt = new javax.swing.JMenuItem();
         jMenuItem1 = new javax.swing.JMenuItem();
@@ -1540,7 +1577,7 @@ public class main extends javax.swing.JFrame {
         jLabel1.setIcon(new javax.swing.ImageIcon(getClass().getResource("/aptcenter/iconsmall.png"))); // NOI18N
 
         jLabel2.setFont(new java.awt.Font("Inter", 1, 14)); // NOI18N
-        jLabel2.setText("Apt Center v1.0");
+        jLabel2.setText("Apt Center v1.5");
 
         jLabel3.setHorizontalAlignment(javax.swing.SwingConstants.CENTER);
         jLabel3.setText("<html>Apt Center is a lightweight and <br> portable gui package manager for the pkg backend made in Java™</html>");
@@ -1682,16 +1719,16 @@ public class main extends javax.swing.JFrame {
         jPanel1Layout.setHorizontalGroup(
             jPanel1Layout.createParallelGroup(javax.swing.GroupLayout.Alignment.LEADING)
             .addGroup(jPanel1Layout.createSequentialGroup()
-                .addComponent(jScrollPane1, javax.swing.GroupLayout.PREFERRED_SIZE, 122, javax.swing.GroupLayout.PREFERRED_SIZE)
+                .addComponent(jScrollPane1, javax.swing.GroupLayout.PREFERRED_SIZE, 137, javax.swing.GroupLayout.PREFERRED_SIZE)
                 .addGap(0, 0, 0)
-                .addComponent(jScrollPane2, javax.swing.GroupLayout.DEFAULT_SIZE, 558, Short.MAX_VALUE))
+                .addComponent(jScrollPane2, javax.swing.GroupLayout.DEFAULT_SIZE, 635, Short.MAX_VALUE))
         );
         jPanel1Layout.setVerticalGroup(
             jPanel1Layout.createParallelGroup(javax.swing.GroupLayout.Alignment.LEADING)
             .addGroup(jPanel1Layout.createSequentialGroup()
                 .addGroup(jPanel1Layout.createParallelGroup(javax.swing.GroupLayout.Alignment.LEADING)
-                    .addComponent(jScrollPane1, javax.swing.GroupLayout.DEFAULT_SIZE, 247, Short.MAX_VALUE)
-                    .addComponent(jScrollPane2, javax.swing.GroupLayout.PREFERRED_SIZE, 0, Short.MAX_VALUE))
+                    .addComponent(jScrollPane2, javax.swing.GroupLayout.DEFAULT_SIZE, 326, Short.MAX_VALUE)
+                    .addComponent(jScrollPane1))
                 .addGap(2, 2, 2))
         );
 
@@ -1766,18 +1803,18 @@ public class main extends javax.swing.JFrame {
         jPanel3Layout.setHorizontalGroup(
             jPanel3Layout.createParallelGroup(javax.swing.GroupLayout.Alignment.LEADING)
             .addGroup(jPanel3Layout.createSequentialGroup()
-                .addComponent(jScrollPane6, javax.swing.GroupLayout.PREFERRED_SIZE, 122, javax.swing.GroupLayout.PREFERRED_SIZE)
-                .addGap(0, 558, Short.MAX_VALUE))
+                .addComponent(jScrollPane6, javax.swing.GroupLayout.PREFERRED_SIZE, 137, javax.swing.GroupLayout.PREFERRED_SIZE)
+                .addGap(0, 635, Short.MAX_VALUE))
             .addGroup(jPanel3Layout.createParallelGroup(javax.swing.GroupLayout.Alignment.LEADING)
                 .addGroup(javax.swing.GroupLayout.Alignment.TRAILING, jPanel3Layout.createSequentialGroup()
-                    .addGap(122, 122, 122)
-                    .addComponent(jScrollPane5, javax.swing.GroupLayout.DEFAULT_SIZE, 558, Short.MAX_VALUE)))
+                    .addGap(137, 137, 137)
+                    .addComponent(jScrollPane5, javax.swing.GroupLayout.DEFAULT_SIZE, 635, Short.MAX_VALUE)))
         );
         jPanel3Layout.setVerticalGroup(
             jPanel3Layout.createParallelGroup(javax.swing.GroupLayout.Alignment.LEADING)
-            .addComponent(jScrollPane6, javax.swing.GroupLayout.DEFAULT_SIZE, 249, Short.MAX_VALUE)
+            .addComponent(jScrollPane6, javax.swing.GroupLayout.DEFAULT_SIZE, 328, Short.MAX_VALUE)
             .addGroup(jPanel3Layout.createParallelGroup(javax.swing.GroupLayout.Alignment.LEADING)
-                .addComponent(jScrollPane5, javax.swing.GroupLayout.DEFAULT_SIZE, 249, Short.MAX_VALUE))
+                .addComponent(jScrollPane5, javax.swing.GroupLayout.DEFAULT_SIZE, 328, Short.MAX_VALUE))
         );
 
         jTabbedPane1.addTab("Installed Packages", jPanel3);
@@ -1823,6 +1860,11 @@ public class main extends javax.swing.JFrame {
             }
         });
         filem.add(rmopt);
+
+        insertdeb.setIcon(new javax.swing.ImageIcon(getClass().getResource("/aptcenter/cd.png"))); // NOI18N
+        insertdeb.setText("Insert .deb");
+        insertdeb.setEnabled(false);
+        filem.add(insertdeb);
 
         refreshopt.setAccelerator(javax.swing.KeyStroke.getKeyStroke(java.awt.event.KeyEvent.VK_R, java.awt.event.InputEvent.CTRL_DOWN_MASK));
         refreshopt.setIcon(new javax.swing.ImageIcon(getClass().getResource("/aptcenter/refresh.png"))); // NOI18N
@@ -2066,7 +2108,7 @@ public class main extends javax.swing.JFrame {
         if (!categories.getSelectedValue().equals("All")) {
             onlinepackages.setModel(allmodel);
             formatcolumns();
-            status.setText("Total pacakges: " + onlinepackages.getModel().getRowCount());
+            status.setText("Total packages: " + onlinepackages.getModel().getRowCount());
         }
     }//GEN-LAST:event_categoriesMouseClicked
 
@@ -2115,12 +2157,113 @@ public class main extends javax.swing.JFrame {
             }
         } else if (action == 2) {
             apt("remove");
+        } else if (action == 3) {
+            apt("install");
         }
     }//GEN-LAST:event_okActionPerformed
 
+
     private void cancelActionPerformed(java.awt.event.ActionEvent evt) {//GEN-FIRST:event_cancelActionPerformed
         Confirm.setVisible(false);
+        debPath = null;
+        usePkexec = false;
     }//GEN-LAST:event_cancelActionPerformed
+    void openDebDialog(String path) {
+        if (isDpkgRunning()) {
+            return;
+        }
+        debPath = path;
+        deplist.setListData(new String[]{"None"});
+        totalsize.setText("");
+        Confirm.setModalityType(Dialog.ModalityType.APPLICATION_MODAL);
+        Confirm.pack();
+        Confirm.setLocationRelativeTo(this);
+        confirmtitle.setText("This packages are pending to be installed:");
+
+        String fileName = new File(path).getName();
+        checked.setText(fileName);
+        if (checked.getText().length() > 70) {
+            checked.setText(checked.getText().substring(0, 71) + "...");
+        }
+
+        action = 3;
+
+        new Thread(() -> {
+            try {
+                Process p = new ProcessBuilder("dpkg-deb", "-I", path).start();
+                BufferedReader reader = new BufferedReader(new InputStreamReader(p.getInputStream()));
+                String line;
+                String deps = "";
+                String sizeKb = "0";
+
+                while ((line = reader.readLine()) != null) {
+                    line = line.trim();
+                    if (line.startsWith("Depends:")) {
+                        deps = line.substring(8).trim();
+                    } else if (line.startsWith("Installed-Size:")) {
+                        sizeKb = line.substring(15).trim();
+                    }
+                }
+                p.waitFor();
+
+                final String finalDeps = deps;
+                final double sizeMb = Double.parseDouble(sizeKb) / 1024.0;
+
+                SwingUtilities.invokeLater(() -> {
+                    totalsize.setText(String.format("Total size is %.2f MB are you sure?", sizeMb));
+                    if (!finalDeps.isEmpty()) {
+                        String[] depArr = finalDeps.replaceAll("\\s*\\([^)]*\\)", "").split("\\s*[,|]\\s*");
+                        deplist.setListData(depArr);
+                    }
+                });
+            } catch (Exception e) {
+                e.printStackTrace();
+            }
+        }).start();
+
+        Confirm.setVisible(true);
+    }
+
+    private void insertdebActionPerformed(java.awt.event.ActionEvent evt) {
+        if (isDpkgRunning()) {
+            return;
+        }
+
+        JFileChooser chooser = new JFileChooser() {
+            @Override
+            public void updateUI() {
+                String lafName = UIManager.getLookAndFeel().getName().toLowerCase();
+                if (lafName.contains("gtk") || lafName.contains("motif") || lafName.contains("cde")) {
+                    setUI(new javax.swing.plaf.metal.MetalFileChooserUI(this));
+                } else {
+                    super.updateUI();
+                }
+            }
+        };
+
+        chooser.setDialogTitle("Select a Debian package archive");
+        chooser.setAcceptAllFileFilterUsed(false);
+        chooser.setFileFilter(new javax.swing.filechooser.FileNameExtensionFilter("Debian package (*.deb)", "deb"));
+        chooser.setCurrentDirectory(new File(System.getProperty("user.home"), "Downloads"));
+
+        if (chooser.showOpenDialog(this) != JFileChooser.APPROVE_OPTION) {
+            return;
+        }
+
+        File selected = chooser.getSelectedFile();
+        if (selected == null || !selected.getName().toLowerCase().endsWith(".deb") || !selected.isFile()) {
+            JOptionPane.showMessageDialog(
+                    this,
+                    "Cannot read such file, expected a .deb extension",
+                    "Invalid file opened",
+                    JOptionPane.ERROR_MESSAGE
+            );
+            return;
+        }
+
+        usePkexec = false;
+        openDebDialog(selected.getAbsolutePath());
+    }
 
     private void rmoptActionPerformed(java.awt.event.ActionEvent evt) {//GEN-FIRST:event_rmoptActionPerformed
         if (isDpkgRunning() == false) {
@@ -2156,7 +2299,7 @@ public class main extends javax.swing.JFrame {
     }//GEN-LAST:event_jScrollPane5ComponentResized
 
     private void jTabbedPane1MouseClicked(java.awt.event.MouseEvent evt) {//GEN-FIRST:event_jTabbedPane1MouseClicked
-        if (jTabbedPane1.getSelectedIndex() == 0) {
+       if (jTabbedPane1.getSelectedIndex() == 0) {
             rmopt.setEnabled(false);
             installopt.setEnabled(true);
             cancelListing = true;
@@ -2166,7 +2309,17 @@ public class main extends javax.swing.JFrame {
             if (currentThread != null) {
                 currentThread.interrupt();
             }
-            status.setText("Total pacakges: " + onlinepackages.getModel().getRowCount());
+            if (onlinepackages.getModel().getRowCount() == 0) {
+                try {
+                    apt_list(categories.getSelectedValue());
+                } catch (IOException ex) {
+                    Logger.getLogger(main.class.getName()).log(Level.SEVERE, null, ex);
+                }
+            } else {
+                if (jTabbedPane1.getSelectedIndex() == 0) {
+                    status.setText("Total pacakges: " + onlinepackages.getModel().getRowCount());
+                }
+            }
         } else if (jTabbedPane1.getSelectedIndex() == 1) {
             installopt.setEnabled(false);
             rmopt.setEnabled(true);
@@ -2407,6 +2560,7 @@ public class main extends javax.swing.JFrame {
     private javax.swing.Box.Filler filler2;
     private javax.swing.Box.Filler filler3;
     private javax.swing.JMenu helpm;
+    private javax.swing.JMenuItem insertdeb;
     private javax.swing.JMenuItem installopt;
     private javax.swing.JLabel jLabel1;
     private javax.swing.JLabel jLabel2;
