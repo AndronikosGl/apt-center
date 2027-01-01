@@ -26,10 +26,10 @@ Apt Center is a lightweight GUI package manager for the APT backend written in J
 - By using the parameter `-legacyui` when launching the app from the terminal you can use it with the fallback motif theme so its guaranteed to work even on raw xorg
 - By using the parameter `-forcegtk` when launching the app from the terminal you make it use the system gtk2 theme (not recomended by modern standards)
 
-<img src="aptcenter3.png" width="500px">
-<img src="aptcenter2.png" width="500px">
-<img src="aptcenter1.png" width="500px">
-<img src="deblocal.png" width="500px">
+<img src="aptcenter3.png" width="600px">
+<img src="aptcenter2.png" width="600px">
+<img src="aptcenter1.png" width="600px">
+<img src="deblocal.png" width="600px">
 
 
 
