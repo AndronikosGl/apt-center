@@ -76,8 +76,9 @@ public class main extends javax.swing.JFrame {
     static boolean legacy = false;
     int previ = 1;
     String bashCommand;
-    String debPath = null;
+    String[] debPaths = null;
     boolean usePkexec = false;
+    Set<String> sessionDebs = new HashSet<>();
 
     /**
      * Creates new form main
@@ -88,6 +89,23 @@ public class main extends javax.swing.JFrame {
         "/var/lib/apt/lists/lock",
         "/var/cache/apt/archives/lock"
     };
+
+    private boolean isAvailableOnline(String pkgName) {
+        try {
+            Process p = new ProcessBuilder("apt-cache", "policy", pkgName).start();
+            BufferedReader reader = new BufferedReader(new InputStreamReader(p.getInputStream()));
+            String line;
+            while ((line = reader.readLine()) != null) {
+                if (line.contains("http://") || line.contains("https://")) {
+                    p.destroy();
+                    return true;
+                }
+            }
+            p.waitFor();
+        } catch (Exception ignored) {
+        }
+        return false;
+    }
 
     public boolean isDpkgRunning() {
         for (String lock : LOCKS) {
@@ -317,26 +335,28 @@ public class main extends javax.swing.JFrame {
             }
             int row = e.getFirstRow();
             int col = e.getColumn();
-            if (col == 4) {
-                boolean checked = (boolean) model.getValueAt(row, 4);
+            if (col == 4 && row >= 0 && row < model.getRowCount()) {
+                Boolean checked = (Boolean) model.getValueAt(row, 4);
                 String rawPkg = (String) model.getValueAt(row, 5);
-                if (checked == true) {
+                if (rawPkg == null) {
+                    return;
+                }
+                if (Boolean.TRUE.equals(checked)) {
                     toinstall.add(rawPkg);
                 } else {
                     toinstall.remove(rawPkg);
                 }
-                if (toinstall.size() == 0) {
+                if (toinstall.isEmpty()) {
                     installopt.setEnabled(false);
-
+                    status.setText("Total packages: " + onlinepackages.getModel().getRowCount());
                 } else {
                     installopt.setEnabled(true);
-
+                    String inst = "To be installed: " + String.join(", ", toinstall);
+                    if (inst.length() > 39) {
+                        inst = inst.substring(0, 40).replaceAll(",\\s*$", "") + "...";
+                    }
+                    status.setText(inst);
                 }
-                String inst = "To be installed: " + String.join(", ", toinstall);
-                if (inst.length() > 39) {
-                    inst = inst.substring(0, 40).replaceAll(",\\s*$", "") + "...";
-                }
-                status.setText(inst);
             }
         };
         model.addTableModelListener(cListener);
@@ -356,26 +376,28 @@ public class main extends javax.swing.JFrame {
             }
             int row = e.getFirstRow();
             int col = e.getColumn();
-            if (col == 4) {
-                boolean checked = (boolean) inmodel.getValueAt(row, 4);
+            if (col == 4 && row >= 0 && row < inmodel.getRowCount()) {
+                Boolean checked = (Boolean) inmodel.getValueAt(row, 4);
                 String rawPkg = (String) inmodel.getValueAt(row, 5);
-                if (checked == true) {
+                if (rawPkg == null) {
+                    return;
+                }
+                if (Boolean.TRUE.equals(checked)) {
                     toremove.add(rawPkg);
                 } else {
                     toremove.remove(rawPkg);
                 }
-                if (toremove.size() == 0) {
+                if (toremove.isEmpty()) {
                     rmopt.setEnabled(false);
-
+                    status.setText("Total packages: " + localpackages.getModel().getRowCount());
                 } else {
                     rmopt.setEnabled(true);
-
+                    String remv = "To be removed: " + String.join(", ", toremove);
+                    if (remv.length() > 39) {
+                        remv = remv.substring(0, 40).replaceAll(",\\s*$", "") + "...";
+                    }
+                    status.setText(remv);
                 }
-                String remv = "To be removed: " + String.join(", ", toremove);
-                if (remv.length() > 39) {
-                    remv = remv.substring(0, 40).replaceAll(",\\s*$", "") + "...";
-                }
-                status.setText(remv);
             }
         };
         inmodel.addTableModelListener(cListenerIn);
@@ -395,54 +417,48 @@ public class main extends javax.swing.JFrame {
         KeyboardFocusManager.getCurrentKeyboardFocusManager().clearGlobalFocusOwner();
     }
 
-    void totalsize() throws IOException {
-
+    void totalsize(String action) throws IOException {
         new Thread(() -> {
             try {
-                bashCommand
-                        = "apt show " + getChecked() + " 2>/dev/null | awk '/Installed-Size/ {sum += $2} END {printf \"%.2f MB\\n\", sum/1024}'";
+                String pkgs = action.equals("remove") ? getCheckedLocal() : getChecked();
+                String cmd = "apt show " + pkgs + " 2>/dev/null | awk '/Installed-Size/ {sum += $2} END {printf \"%.2f MB\\n\", sum/1024}'";
 
-                ProcessBuilder pb = new ProcessBuilder("bash", "-c", bashCommand);
+                ProcessBuilder pb = new ProcessBuilder("bash", "-c", cmd);
                 Process process = pb.start();
                 BufferedReader reader = new BufferedReader(new InputStreamReader(process.getInputStream()));
                 String result = reader.readLine();
-                SwingUtilities.invokeLater(()
-                        -> totalsize.setText("Total size is " + result + " are you sure?")
-                );
-
+                if (result != null && !result.isBlank()) {
+                    SwingUtilities.invokeLater(()
+                            -> totalsize.setText("Total size is " + result + " are you sure?")
+                    );
+                }
                 process.waitFor();
-
             } catch (Exception e) {
                 e.printStackTrace();
-            } finally {
-
             }
         }).start();
-
     }
 
     void dependends(String action) throws IOException {
         new Thread(() -> {
             try {
                 String pkgs = action.equals("remove") ? getCheckedLocal() : getChecked();
-                bashCommand
-                        = "apt show " + pkgs + " 2>/dev/null | grep -E '^Depends:' | sed 's/Depends: //' | tr ',|' '\\n' | sed 's/ .*//' | grep -v '^$' | sort -u | paste -sd,";
+                String cmd = "apt show " + pkgs + " 2>/dev/null | grep -E '^Depends:' | sed 's/Depends: //' | tr ',|' '\\n' | sed 's/ .*//' | grep -v '^$' | sort -u | paste -sd,";
 
-                ProcessBuilder pb = new ProcessBuilder("bash", "-c", bashCommand);
+                ProcessBuilder pb = new ProcessBuilder("bash", "-c", cmd);
                 Process process = pb.start();
                 BufferedReader reader = new BufferedReader(new InputStreamReader(process.getInputStream()));
                 String deps = reader.readLine();
-                SwingUtilities.invokeLater(()
-                        -> deplist.setListData(deps.split(","))
-                );
+                if (deps != null && !deps.isBlank()) {
+                    SwingUtilities.invokeLater(()
+                            -> deplist.setListData(deps.split(","))
+                    );
+                }
                 process.waitFor();
             } catch (Exception e) {
                 e.printStackTrace();
-            } finally {
-
             }
         }).start();
-
     }
 
     String mapCategory(String menu) {
@@ -513,7 +529,15 @@ public class main extends javax.swing.JFrame {
     }
 
     void dpkg_list(String category) throws IOException {
-
+        if (listingTimer != null && listingTimer.isRunning()) {
+            listingTimer.stop();
+        }
+        if (currentProcess != null) {
+            currentProcess.destroyForcibly();
+        }
+        if (currentThread != null && currentThread.isAlive()) {
+            currentThread.interrupt();
+        }
         status.requestFocus();
         cancelListing = false;
 
@@ -527,6 +551,7 @@ public class main extends javax.swing.JFrame {
         localpackages.setEnabled(false);
         localpackages.setForeground(Color.GRAY);
         currentThread = new Thread(() -> {
+            final Thread myThread = Thread.currentThread();
             SwingUtilities.invokeLater(() -> {
                 DefaultTableModel smodel = (DefaultTableModel) localpackages.getModel();
                 smodel.setRowCount(0);
@@ -579,15 +604,22 @@ public class main extends javax.swing.JFrame {
                 int totalLines = prefs.getInt("limit", 100);
                 int currentLine = 0;
                 List<String> results = new ArrayList<>();
-                while (!cancelListing && (line = reader.readLine()) != null) {
+                while (!cancelListing && !myThread.isInterrupted() && (line = reader.readLine()) != null) {
+                    if (cancelListing || myThread.isInterrupted()) {
+                        return;
+                    }
                     results.add(line);
                     currentLine++;
                     int progress = (int) ((currentLine / (double) totalLines) * 100);
-                    SwingUtilities.invokeLater(() -> jProgressBar1.setValue(progress));
+                    SwingUtilities.invokeLater(() -> {
+                        if (!myThread.isInterrupted()) {
+                            jProgressBar1.setValue(progress);
+                        }
+                    });
                     allmodel = (DefaultTableModel) localpackages.getModel();
 
                     String name = line.replaceAll("^\\((.*?)\\)\\[.*", "$1");
-                    if (line.replaceAll("^\\((.*?)\\)\\[.*", "$1").isEmpty()) {
+                    if (name.isEmpty()) {
                         name = "unknown";
                     }
 
@@ -598,15 +630,21 @@ public class main extends javax.swing.JFrame {
                     Boolean sel = false;
 
                     Object[] row = {icon, name, descr, arch, sel, raw};
-                    if (cancelListing) {
+                    if (cancelListing || myThread.isInterrupted()) {
                         if (currentProcess != null) {
                             currentProcess.destroyForcibly();
-
                         }
                         return;
                     }
-                    SwingUtilities.invokeLater(() -> allmodel.addRow(row));
-
+                    SwingUtilities.invokeLater(() -> {
+                        if (!myThread.isInterrupted()) {
+                            allmodel.addRow(row);
+                        }
+                    });
+                }
+                currentProcess.waitFor();
+                if (cancelListing || myThread.isInterrupted()) {
+                    return;
                 }
                 currentProcess.waitFor();
                 SwingUtilities.invokeLater(() -> status.setText("Done"));
@@ -643,6 +681,16 @@ public class main extends javax.swing.JFrame {
     }
 
     void apt_list(String category) throws IOException {
+        if (listingTimer != null && listingTimer.isRunning()) {
+            listingTimer.stop();
+        }
+        if (currentProcess != null) {
+            currentProcess.destroyForcibly();
+        }
+        if (currentThread != null && currentThread.isAlive()) {
+            currentThread.interrupt();
+        }
+
         cancelListing = false;
 
         DateTimeFormatter dtf = DateTimeFormatter.ofPattern("dd/MM/yy HH:mm");
@@ -655,6 +703,7 @@ public class main extends javax.swing.JFrame {
         onlinepackages.setEnabled(false);
         onlinepackages.setForeground(Color.GRAY);
         currentThread = new Thread(() -> {
+            final Thread myThread = Thread.currentThread();
             SwingUtilities.invokeLater(() -> {
                 DefaultTableModel smodel = (DefaultTableModel) onlinepackages.getModel();
                 smodel.setRowCount(0);
@@ -706,15 +755,22 @@ public class main extends javax.swing.JFrame {
                 int totalLines = prefs.getInt("limit", 100);
                 int currentLine = 0;
                 List<String> results = new ArrayList<>();
-                while (!cancelListing && (line = reader.readLine()) != null) {
+                while (!cancelListing && !myThread.isInterrupted() && (line = reader.readLine()) != null) {
+                    if (cancelListing || myThread.isInterrupted()) {
+                        return;
+                    }
                     results.add(line);
                     currentLine++;
                     int progress = (int) ((currentLine / (double) totalLines) * 100);
-                    SwingUtilities.invokeLater(() -> jProgressBar1.setValue(progress));
+                    SwingUtilities.invokeLater(() -> {
+                        if (!myThread.isInterrupted()) {
+                            jProgressBar1.setValue(progress);
+                        }
+                    });
                     allmodel = (DefaultTableModel) onlinepackages.getModel();
 
                     String name = line.replaceAll("^\\((.*?)\\)\\[.*", "$1");
-                    if (line.replaceAll("^\\((.*?)\\)\\[.*", "$1").isEmpty()) {
+                    if (name.isEmpty()) {
                         name = "unknown";
                     }
 
@@ -725,14 +781,21 @@ public class main extends javax.swing.JFrame {
                     Boolean sel = false;
 
                     Object[] row = {icon, name, descr, arch, sel, raw};
-                    if (cancelListing) {
+                    if (cancelListing || myThread.isInterrupted()) {
                         if (currentProcess != null) {
                             currentProcess.destroyForcibly();
                         }
                         return;
                     }
-                    SwingUtilities.invokeLater(() -> allmodel.addRow(row));
-
+                    SwingUtilities.invokeLater(() -> {
+                        if (!myThread.isInterrupted()) {
+                            allmodel.addRow(row);
+                        }
+                    });
+                }
+                currentProcess.waitFor();
+                if (cancelListing || myThread.isInterrupted()) {
+                    return;
                 }
                 currentProcess.waitFor();
                 SwingUtilities.invokeLater(() -> status.setText("Done"));
@@ -1101,13 +1164,21 @@ public class main extends javax.swing.JFrame {
                             + "add-apt-repository -r -y " + rp;
                 } else {
                     String prefix = usePkexec ? "pkexec " : "";
-                    String target = (arg.equals("install") && debPath != null)
-                            ? "\"" + debPath.replace("\"", "\\\"") + "\""
-                            : (arg.equals("remove") ? getCheckedLocal() : getChecked());
+                    String target;
+                    if (arg.equals("install") && debPaths != null && debPaths.length > 0) {
+                        List<String> quoted = new ArrayList<>();
+                        for (String p : debPaths) {
+                            quoted.add("\"" + p.replace("\"", "\\\"") + "\"");
+                        }
+                        target = String.join(" ", quoted);
+                    } else {
+                        target = arg.equals("remove") ? getCheckedLocal() : getChecked();
+                    }
                     bashCommand
                             = prefix + "env DEBIAN_FRONTEND=noninteractive "
                             + "apt-get " + arg + " -y -o APT::Status-Fd=1 "
                             + target;
+
                 }
                 ProcessBuilder pb = new ProcessBuilder("bash", "-c", bashCommand);
                 pb.redirectErrorStream(true);
@@ -1162,36 +1233,104 @@ public class main extends javax.swing.JFrame {
             } finally {
 
                 if (arg.equals("install") || arg.equals("remove")) {
-                    DefaultTableModel from;
-                    DefaultTableModel to;
+                    DefaultTableModel from = arg.equals("install")
+                            ? (DefaultTableModel) onlinepackages.getModel()
+                            : (DefaultTableModel) localpackages.getModel();
+                    DefaultTableModel to = arg.equals("install")
+                            ? (DefaultTableModel) localpackages.getModel()
+                            : (DefaultTableModel) onlinepackages.getModel();
 
-                    if (arg.equals("install")) {
-                        from = (DefaultTableModel) onlinepackages.getModel();
-                        to = (DefaultTableModel) localpackages.getModel();
-                    } else {
-                        from = (DefaultTableModel) localpackages.getModel();
-                        to = (DefaultTableModel) onlinepackages.getModel();
-                    }
-                    DefaultTableModel activeModel = from;
-                    for (int row = activeModel.getRowCount() - 1; row >= 0; row--) {
-                        Boolean checked = (Boolean) activeModel.getValueAt(row, 4);
+                    for (int row = from.getRowCount() - 1; row >= 0; row--) {
+                        Boolean checked = (Boolean) from.getValueAt(row, 4);
                         if (Boolean.TRUE.equals(checked)) {
-                            if (categories.getSelectedIndex() == categories2.getSelectedIndex()) {
-                                moveRow(from, to, row);
+                            String rawPkg = (String) from.getValueAt(row, 5);
+                            boolean sameCategory = categories.getSelectedIndex() == categories2.getSelectedIndex();
 
+                            if (arg.equals("install")) {
+                                if (sameCategory) {
+                                    moveRow(from, to, row);
+                                } else {
+                                    from.removeRow(row);
+                                }
+                            } else {
+                                if (sessionDebs.remove(rawPkg) || !isAvailableOnline(rawPkg)) {
+                                    from.removeRow(row);
+                                } else if (sameCategory) {
+                                    moveRow(from, to, row);
+                                } else {
+                                    from.removeRow(row);
+                                }
                             }
                         }
                     }
-                    toinstall.clear();
-                    toremove.clear();
+
+                    // Add newly installed local .deb files into Installed Packages
+                    if (arg.equals("install") && debPaths != null && !logtext.getText().contains("E:")) {
+                        DefaultTableModel installedModel = (DefaultTableModel) localpackages.getModel();
+                        DefaultTableModel availableModel = (DefaultTableModel) onlinepackages.getModel();
+
+                        for (String path : debPaths) {
+                            try {
+                                Process p = new ProcessBuilder("dpkg-deb", "-I", path).start();
+                                BufferedReader reader = new BufferedReader(new InputStreamReader(p.getInputStream()));
+                                String line;
+                                String pkgName = "";
+                                String desc = "Local Debian package";
+                                String arch = "unknown";
+
+                                while ((line = reader.readLine()) != null) {
+                                    line = line.trim();
+                                    if (line.startsWith("Package:")) {
+                                        pkgName = line.substring(8).trim();
+                                    } else if (line.startsWith("Description:")) {
+                                        desc = line.substring(12).trim();
+                                    } else if (line.startsWith("Architecture:")) {
+                                        arch = line.substring(13).trim();
+                                    }
+                                }
+                                p.waitFor();
+
+                                if (!pkgName.isEmpty()) {
+                                    sessionDebs.add(pkgName);
+                                    for (int r = availableModel.getRowCount() - 1; r >= 0; r--) {
+                                        if (pkgName.equals(availableModel.getValueAt(r, 5))) {
+                                            final int rowToRemove = r;
+                                            SwingUtilities.invokeLater(() -> availableModel.removeRow(rowToRemove));
+                                        }
+                                    }
+
+                                    boolean exists = false;
+                                    for (int r = 0; r < installedModel.getRowCount(); r++) {
+                                        if (pkgName.equals(installedModel.getValueAt(r, 5))) {
+                                            exists = true;
+                                            break;
+                                        }
+                                    }
+
+                                    if (!exists) {
+                                        ImageIcon icon = getIconFromTheme(pkgName, "N/A");
+                                        final Object[] newRow = {icon, pkgName, desc, arch, false, pkgName};
+                                        SwingUtilities.invokeLater(() -> installedModel.insertRow(0, newRow));
+                                    }
+                                }
+                            } catch (Exception ex) {
+                                ex.printStackTrace();
+                            }
+                        }
+                    }
+
                     SwingUtilities.invokeLater(() -> {
+                        toinstall.clear();
+                        toremove.clear();
                         rmopt.setEnabled(false);
                         installopt.setEnabled(false);
                     });
                 }
+
                 initModelListener();
+                initModelListenerLocal();
                 lock_ops(true);
-               
+
                 SwingUtilities.invokeLater(() -> {
                     if (logtext.getText().contains("E:")) {
                         log += "<font color='red'>Operation failed...</font><br>";
@@ -1208,12 +1347,10 @@ public class main extends javax.swing.JFrame {
                         scrolllog();
                     });
                 });
-                debPath = null;
+                debPaths = null;
                 usePkexec = true;
-
             }
         }).start();
-
     }
 
     private static void applyHoverInvert(JMenu menu) {
@@ -1308,13 +1445,22 @@ public class main extends javax.swing.JFrame {
             UIManager.put("TabbedPane.contentBorderInsets", new Insets(0, 0, 0, 0));
             UIManager.put("List.selectionInactiveBackground", new Color(211, 211, 211));
             UIManager.put("List.selectionInactiveForeground", Color.BLACK);
+            UIManager.put("List.selectionInactiveBackground", new Color(0x2285E1));
+            UIManager.put("List.selectionInactiveForeground", Color.WHITE);
+
             FlatLightLaf.setup();
             fixgtkfont();
         }
         isOSCompatible();
-        this.setIconImage(new ImageIcon(main.class.getResource("icon.png")).getImage());
+
+        this.setIconImage(new ImageIcon(main.class
+                .getResource("icon.png")).getImage());
 
         initComponents();
+        categories.setFocusable(false);
+        categories2.setFocusable(false);
+        jScrollPane3.getVerticalScrollBar().setUnitIncrement(24);
+
         switch (listingLimit) {
             case 100:
                 n100.setSelected(true);
@@ -1356,7 +1502,7 @@ public class main extends javax.swing.JFrame {
         this.setLocationRelativeTo(null);
         SwingUtilities.invokeLater(() -> {
             insertdeb.addActionListener(evt -> insertdebActionPerformed(evt));
-
+            List<String> cliDebs = new ArrayList<>();
             for (String arg : args) {
                 if ("-legacyui".equals(arg) || "-forcegtk".equals(arg)) {
                     continue;
@@ -1364,17 +1510,18 @@ public class main extends javax.swing.JFrame {
                 File f = new File(arg);
                 if (!arg.toLowerCase().endsWith(".deb") || !f.exists() || !f.isFile()) {
                     JOptionPane.showMessageDialog(this, "Cannot read such file, expected a .deb extension", "Invalid file opened", JOptionPane.ERROR_MESSAGE);
+                    cliDebs.clear();
                     break;
                 }
-                debPath = f.getAbsolutePath();
-                usePkexec = true;
-                break;
+                cliDebs.add(f.getAbsolutePath());
             }
 
-            if (debPath != null) {
+            if (!cliDebs.isEmpty()) {
+                debPaths = cliDebs.toArray(new String[0]);
+                usePkexec = true;
                 insertdeb.setEnabled(true);
-                final String startupDeb = debPath;
-                SwingUtilities.invokeLater(() -> openDebDialog(startupDeb));
+                final String[] startupDebs = debPaths;
+                SwingUtilities.invokeLater(() -> openDebDialog(startupDebs));
             } else {
                 SwingUtilities.invokeLater(() -> {
                     categories.setSelectedIndex(1);
@@ -1396,6 +1543,7 @@ public class main extends javax.swing.JFrame {
         }
 
         categories.setModel(m);
+        categories.setSelectedIndex(1);
         Color hover = UIManager.getColor("MenuItem.selectionForeground");
         if (mode == 3 || (hover != null && hover.getRed() > 240 && hover.getGreen() > 240 && hover.getBlue() > 240)) {
             applyHoverInvert(filem);
@@ -1862,7 +2010,7 @@ public class main extends javax.swing.JFrame {
         filem.add(rmopt);
 
         insertdeb.setIcon(new javax.swing.ImageIcon(getClass().getResource("/aptcenter/cd.png"))); // NOI18N
-        insertdeb.setText("Insert .deb");
+        insertdeb.setText("Insert .deb(s)");
         insertdeb.setEnabled(false);
         filem.add(insertdeb);
 
@@ -2048,11 +2196,15 @@ public class main extends javax.swing.JFrame {
         try {
             if (isDpkgRunning() == false) {
                 exit();
+
             }
         } catch (IOException ex) {
-            Logger.getLogger(main.class.getName()).log(Level.SEVERE, null, ex);
+            Logger.getLogger(main.class
+                    .getName()).log(Level.SEVERE, null, ex);
+
         } catch (InterruptedException ex) {
-            Logger.getLogger(main.class.getName()).log(Level.SEVERE, null, ex);
+            Logger.getLogger(main.class
+                    .getName()).log(Level.SEVERE, null, ex);
         }
     }//GEN-LAST:event_exitoptActionPerformed
 
@@ -2064,8 +2216,10 @@ public class main extends javax.swing.JFrame {
         try {
             refreshopt.setEnabled(false);
             apt_search(query, byname.isSelected(), bydescr.isSelected());
+
         } catch (IOException ex) {
-            Logger.getLogger(main.class.getName()).log(Level.SEVERE, null, ex);
+            Logger.getLogger(main.class
+                    .getName()).log(Level.SEVERE, null, ex);
         }
 
     }//GEN-LAST:event_searchActionPerformed
@@ -2081,6 +2235,9 @@ public class main extends javax.swing.JFrame {
     }//GEN-LAST:event_onlinepackagesComponentResized
 
     private void categoriesValueChanged(javax.swing.event.ListSelectionEvent evt) {//GEN-FIRST:event_categoriesValueChanged
+        if (evt.getValueIsAdjusting()) {
+            return;
+        }
         refreshopt.setEnabled(true);
         if (currentProcess != null) {
             currentProcess.destroyForcibly();
@@ -2096,29 +2253,34 @@ public class main extends javax.swing.JFrame {
         try {
             if (categories.getSelectedIndex() != -1) {
                 apt_list(categories.getSelectedValue());
+
             }
 
         } catch (IOException ex) {
-            Logger.getLogger(main.class.getName()).log(Level.SEVERE, null, ex);
+            Logger.getLogger(main.class
+                    .getName()).log(Level.SEVERE, null, ex);
         }
     }//GEN-LAST:event_categoriesValueChanged
 
     private void categoriesMouseClicked(java.awt.event.MouseEvent evt) {//GEN-FIRST:event_categoriesMouseClicked
 
-        if (!categories.getSelectedValue().equals("All")) {
-            onlinepackages.setModel(allmodel);
-            formatcolumns();
-            status.setText("Total packages: " + onlinepackages.getModel().getRowCount());
-        }
+
     }//GEN-LAST:event_categoriesMouseClicked
 
     private void installoptActionPerformed(java.awt.event.ActionEvent evt) {//GEN-FIRST:event_installoptActionPerformed
         if (isDpkgRunning() == false) {
+            debPaths = null;
             deplist.setListData(new String[]{"None"});
             totalsize.setText("");
             Confirm.setModalityType(Dialog.ModalityType.APPLICATION_MODAL);
-            Confirm.pack();
+
             Confirm.setLocationRelativeTo(this);
+            if (onlinepackages.isEditing()) {
+                onlinepackages.getCellEditor().stopCellEditing();
+            }
+            if (localpackages.isEditing()) {
+                localpackages.getCellEditor().stopCellEditing();
+            }
             confirmtitle.setText("This packages are pending to be installed:");
             checked.setText(getChecked().replace(" ", ", "));
             if (checked.getText().length() > 70) {
@@ -2126,20 +2288,23 @@ public class main extends javax.swing.JFrame {
             }
             action = 1;
             try {
-                totalsize();
+                totalsize("install");
                 dependends("install");
+
             } catch (IOException ex) {
-                Logger.getLogger(main.class.getName()).log(Level.SEVERE, null, ex);
+                Logger.getLogger(main.class
+                        .getName()).log(Level.SEVERE, null, ex);
             } finally {
+                Confirm.pack();
                 Confirm.setVisible(true);
             }
         }
     }//GEN-LAST:event_installoptActionPerformed
 
     private void okActionPerformed(java.awt.event.ActionEvent evt) {//GEN-FIRST:event_okActionPerformed
-        Confirm.setVisible(false);
+        Confirm.dispose();
         jTabbedPane1.setSelectedIndex(2);
-        if (action == 1) {
+        if (action == 1 || action == 3) {
             if (localpackages.getModel().getRowCount() == 0) {
                 new Thread(() -> {
                     try {
@@ -2157,22 +2322,28 @@ public class main extends javax.swing.JFrame {
             }
         } else if (action == 2) {
             apt("remove");
-        } else if (action == 3) {
-            apt("install");
         }
+
     }//GEN-LAST:event_okActionPerformed
 
 
     private void cancelActionPerformed(java.awt.event.ActionEvent evt) {//GEN-FIRST:event_cancelActionPerformed
-        Confirm.setVisible(false);
-        debPath = null;
+        Confirm.dispose();
+        debPaths = null;
         usePkexec = false;
+        if (onlinepackages.getModel().getRowCount() == 0) {
+            try {
+                apt_list(categories.getSelectedValue());
+            } catch (IOException ex) {
+                Logger.getLogger(main.class.getName()).log(Level.SEVERE, null, ex);
+            }
+        }
     }//GEN-LAST:event_cancelActionPerformed
-    void openDebDialog(String path) {
+    void openDebDialog(String[] paths) {
         if (isDpkgRunning()) {
             return;
         }
-        debPath = path;
+        debPaths = paths;
         deplist.setListData(new String[]{"None"});
         totalsize.setText("");
         Confirm.setModalityType(Dialog.ModalityType.APPLICATION_MODAL);
@@ -2180,47 +2351,57 @@ public class main extends javax.swing.JFrame {
         Confirm.setLocationRelativeTo(this);
         confirmtitle.setText("This packages are pending to be installed:");
 
-        String fileName = new File(path).getName();
-        checked.setText(fileName);
+        List<String> fileNames = new ArrayList<>();
+        for (String p : paths) {
+            fileNames.add(new File(p).getName());
+        }
+        checked.setText(String.join(", ", fileNames));
         if (checked.getText().length() > 70) {
-            checked.setText(checked.getText().substring(0, 71) + "...");
+            checked.setText(checked.getText().substring(0, 71).replaceAll(",\\s*$", "") + "...");
         }
 
         action = 3;
 
         new Thread(() -> {
             try {
-                Process p = new ProcessBuilder("dpkg-deb", "-I", path).start();
-                BufferedReader reader = new BufferedReader(new InputStreamReader(p.getInputStream()));
-                String line;
-                String deps = "";
-                String sizeKb = "0";
+                Set<String> allDeps = new LinkedHashSet<>();
+                double totalSizeKb = 0;
 
-                while ((line = reader.readLine()) != null) {
-                    line = line.trim();
-                    if (line.startsWith("Depends:")) {
-                        deps = line.substring(8).trim();
-                    } else if (line.startsWith("Installed-Size:")) {
-                        sizeKb = line.substring(15).trim();
+                for (String path : paths) {
+                    Process p = new ProcessBuilder("dpkg-deb", "-I", path).start();
+                    BufferedReader reader = new BufferedReader(new InputStreamReader(p.getInputStream()));
+                    String line;
+
+                    while ((line = reader.readLine()) != null) {
+                        line = line.trim();
+                        if (line.startsWith("Depends:")) {
+                            String rawDeps = line.substring(8).trim();
+                            if (!rawDeps.isEmpty()) {
+                                String[] depArr = rawDeps.replaceAll("\\s*\\([^)]*\\)", "").split("\\s*[,|]\\s*");
+                                allDeps.addAll(Arrays.asList(depArr));
+                            }
+                        } else if (line.startsWith("Installed-Size:")) {
+                            try {
+                                totalSizeKb += Double.parseDouble(line.substring(15).trim());
+                            } catch (NumberFormatException ignored) {
+                            }
+                        }
                     }
+                    p.waitFor();
                 }
-                p.waitFor();
 
-                final String finalDeps = deps;
-                final double sizeMb = Double.parseDouble(sizeKb) / 1024.0;
-
+                final double sizeMb = totalSizeKb / 1024.0;
                 SwingUtilities.invokeLater(() -> {
                     totalsize.setText(String.format("Total size is %.2f MB are you sure?", sizeMb));
-                    if (!finalDeps.isEmpty()) {
-                        String[] depArr = finalDeps.replaceAll("\\s*\\([^)]*\\)", "").split("\\s*[,|]\\s*");
-                        deplist.setListData(depArr);
+                    if (!allDeps.isEmpty()) {
+                        deplist.setListData(allDeps.toArray(new String[0]));
                     }
                 });
             } catch (Exception e) {
                 e.printStackTrace();
             }
         }).start();
-
+        Confirm.pack();
         Confirm.setVisible(true);
     }
 
@@ -2241,7 +2422,8 @@ public class main extends javax.swing.JFrame {
             }
         };
 
-        chooser.setDialogTitle("Select a Debian package archive");
+        chooser.setDialogTitle("Select Debian package archive(s)");
+        chooser.setMultiSelectionEnabled(true);
         chooser.setAcceptAllFileFilterUsed(false);
         chooser.setFileFilter(new javax.swing.filechooser.FileNameExtensionFilter("Debian package (*.deb)", "deb"));
         chooser.setCurrentDirectory(new File(System.getProperty("user.home"), "Downloads"));
@@ -2250,40 +2432,60 @@ public class main extends javax.swing.JFrame {
             return;
         }
 
-        File selected = chooser.getSelectedFile();
-        if (selected == null || !selected.getName().toLowerCase().endsWith(".deb") || !selected.isFile()) {
-            JOptionPane.showMessageDialog(
-                    this,
-                    "Cannot read such file, expected a .deb extension",
-                    "Invalid file opened",
-                    JOptionPane.ERROR_MESSAGE
-            );
+        File[] selectedFiles = chooser.getSelectedFiles();
+        if (selectedFiles == null || selectedFiles.length == 0) {
             return;
         }
 
+        String[] paths = new String[selectedFiles.length];
+        for (int i = 0; i < selectedFiles.length; i++) {
+            File f = selectedFiles[i];
+            if (!f.getName().toLowerCase().endsWith(".deb") || !f.isFile()) {
+                JOptionPane.showMessageDialog(
+                        this,
+                        "Cannot read such file, expected a .deb extension",
+                        "Invalid file opened",
+                        JOptionPane.ERROR_MESSAGE
+                );
+                return;
+            }
+            paths[i] = f.getAbsolutePath();
+        }
+
         usePkexec = false;
-        openDebDialog(selected.getAbsolutePath());
+        openDebDialog(paths);
     }
 
     private void rmoptActionPerformed(java.awt.event.ActionEvent evt) {//GEN-FIRST:event_rmoptActionPerformed
         if (isDpkgRunning() == false) {
+            debPaths = null;
             Toolkit.getDefaultToolkit().beep();
+            if (onlinepackages.isEditing()) {
+                onlinepackages.getCellEditor().stopCellEditing();
+            }
+            if (localpackages.isEditing()) {
+                localpackages.getCellEditor().stopCellEditing();
+            }
             deplist.setListData(new String[]{"None"});
             totalsize.setText("");
-            Confirm.setModalityType(Dialog.ModalityType.APPLICATION_MODAL);
-            Confirm.pack();
-            Confirm.setLocationRelativeTo(this);
-            confirmtitle.setText("This packages are pending to be remove:");
+            confirmtitle.setText("This packages are pending to be removed:");
             checked.setText(getCheckedLocal().replace(" ", ", "));
             if (checked.getText().length() > 70) {
                 checked.setText(checked.getText().substring(0, 71).replaceAll(",\\s*$", "") + "...");
             }
+            Confirm.setModalityType(Dialog.ModalityType.APPLICATION_MODAL);
+            Confirm.getContentPane().revalidate();
+            Confirm.getContentPane().repaint();
+            Confirm.pack();
+            Confirm.setLocationRelativeTo(this);
             action = 2;
             try {
-                totalsize();
+                totalsize("remove");
                 dependends("remove");
+
             } catch (IOException ex) {
-                Logger.getLogger(main.class.getName()).log(Level.SEVERE, null, ex);
+                Logger.getLogger(main.class
+                        .getName()).log(Level.SEVERE, null, ex);
             } finally {
                 Confirm.setVisible(true);
             }
@@ -2299,9 +2501,9 @@ public class main extends javax.swing.JFrame {
     }//GEN-LAST:event_jScrollPane5ComponentResized
 
     private void jTabbedPane1MouseClicked(java.awt.event.MouseEvent evt) {//GEN-FIRST:event_jTabbedPane1MouseClicked
-       if (jTabbedPane1.getSelectedIndex() == 0) {
+        if (jTabbedPane1.getSelectedIndex() == 0) {
             rmopt.setEnabled(false);
-            installopt.setEnabled(true);
+            installopt.setEnabled(!toinstall.isEmpty());
             cancelListing = true;
             if (currentProcess != null) {
                 currentProcess.destroyForcibly();
@@ -2316,13 +2518,11 @@ public class main extends javax.swing.JFrame {
                     Logger.getLogger(main.class.getName()).log(Level.SEVERE, null, ex);
                 }
             } else {
-                if (jTabbedPane1.getSelectedIndex() == 0) {
-                    status.setText("Total pacakges: " + onlinepackages.getModel().getRowCount());
-                }
+                status.setText("Total packages: " + onlinepackages.getModel().getRowCount());
             }
         } else if (jTabbedPane1.getSelectedIndex() == 1) {
             installopt.setEnabled(false);
-            rmopt.setEnabled(true);
+            rmopt.setEnabled(!toremove.isEmpty());
             cancelListing = true;
             if (currentProcess != null) {
                 currentProcess.destroyForcibly();
@@ -2337,15 +2537,13 @@ public class main extends javax.swing.JFrame {
                     Logger.getLogger(main.class.getName()).log(Level.SEVERE, null, ex);
                 }
             } else {
-                if (jTabbedPane1.getSelectedIndex() == 1) {
-                    status.setText("Total pacakges: " + localpackages.getModel().getRowCount());
-                }
+                status.setText("Total packages: " + localpackages.getModel().getRowCount());
             }
         } else if (jTabbedPane1.getSelectedIndex() == 2) {
+            installopt.setEnabled(false);
+            rmopt.setEnabled(false);
             status.setText("");
         }
-
-
     }//GEN-LAST:event_jTabbedPane1MouseClicked
 
     private void categories2MouseClicked(java.awt.event.MouseEvent evt) {//GEN-FIRST:event_categories2MouseClicked
@@ -2358,8 +2556,10 @@ public class main extends javax.swing.JFrame {
                 currentThread.interrupt();
             }
             dpkg_list(categories2.getSelectedValue());
+
         } catch (IOException ex) {
-            Logger.getLogger(main.class.getName()).log(Level.SEVERE, null, ex);
+            Logger.getLogger(main.class
+                    .getName()).log(Level.SEVERE, null, ex);
         }
     }//GEN-LAST:event_categories2MouseClicked
 
@@ -2380,10 +2580,12 @@ public class main extends javax.swing.JFrame {
                 dpkg_list(categories2.getSelectedValue());
             } else if (jTabbedPane1.getSelectedIndex() == 0) {
                 apt_list(categories.getSelectedValue());
+
             }
 
         } catch (IOException ex) {
-            Logger.getLogger(main.class.getName()).log(Level.SEVERE, null, ex);
+            Logger.getLogger(main.class
+                    .getName()).log(Level.SEVERE, null, ex);
         }
     }//GEN-LAST:event_refreshoptActionPerformed
 
@@ -2413,11 +2615,15 @@ public class main extends javax.swing.JFrame {
         try {
             if (isDpkgRunning() == false) {
                 exit();
+
             }
         } catch (IOException ex) {
-            Logger.getLogger(main.class.getName()).log(Level.SEVERE, null, ex);
+            Logger.getLogger(main.class
+                    .getName()).log(Level.SEVERE, null, ex);
+
         } catch (InterruptedException ex) {
-            Logger.getLogger(main.class.getName()).log(Level.SEVERE, null, ex);
+            Logger.getLogger(main.class
+                    .getName()).log(Level.SEVERE, null, ex);
         }
     }//GEN-LAST:event_formWindowClosing
 
@@ -2506,16 +2712,24 @@ public class main extends javax.swing.JFrame {
                 if ("Nimbus".equals(info.getName())) {
                     javax.swing.UIManager.setLookAndFeel(info.getClassName());
                     break;
+
                 }
             }
         } catch (ClassNotFoundException ex) {
-            java.util.logging.Logger.getLogger(main.class.getName()).log(java.util.logging.Level.SEVERE, null, ex);
+            java.util.logging.Logger.getLogger(main.class
+                    .getName()).log(java.util.logging.Level.SEVERE, null, ex);
+
         } catch (InstantiationException ex) {
-            java.util.logging.Logger.getLogger(main.class.getName()).log(java.util.logging.Level.SEVERE, null, ex);
+            java.util.logging.Logger.getLogger(main.class
+                    .getName()).log(java.util.logging.Level.SEVERE, null, ex);
+
         } catch (IllegalAccessException ex) {
-            java.util.logging.Logger.getLogger(main.class.getName()).log(java.util.logging.Level.SEVERE, null, ex);
+            java.util.logging.Logger.getLogger(main.class
+                    .getName()).log(java.util.logging.Level.SEVERE, null, ex);
+
         } catch (javax.swing.UnsupportedLookAndFeelException ex) {
-            java.util.logging.Logger.getLogger(main.class.getName()).log(java.util.logging.Level.SEVERE, null, ex);
+            java.util.logging.Logger.getLogger(main.class
+                    .getName()).log(java.util.logging.Level.SEVERE, null, ex);
         }
         //</editor-fold>
 
@@ -2524,18 +2738,30 @@ public class main extends javax.swing.JFrame {
             public void run() {
                 try {
                     new main(args).setVisible(true);
+
                 } catch (IOException ex) {
-                    Logger.getLogger(main.class.getName()).log(Level.SEVERE, null, ex);
+                    Logger.getLogger(main.class
+                            .getName()).log(Level.SEVERE, null, ex);
+
                 } catch (ClassNotFoundException ex) {
-                    Logger.getLogger(main.class.getName()).log(Level.SEVERE, null, ex);
+                    Logger.getLogger(main.class
+                            .getName()).log(Level.SEVERE, null, ex);
+
                 } catch (InstantiationException ex) {
-                    Logger.getLogger(main.class.getName()).log(Level.SEVERE, null, ex);
+                    Logger.getLogger(main.class
+                            .getName()).log(Level.SEVERE, null, ex);
+
                 } catch (IllegalAccessException ex) {
-                    Logger.getLogger(main.class.getName()).log(Level.SEVERE, null, ex);
+                    Logger.getLogger(main.class
+                            .getName()).log(Level.SEVERE, null, ex);
+
                 } catch (UnsupportedLookAndFeelException ex) {
-                    Logger.getLogger(main.class.getName()).log(Level.SEVERE, null, ex);
+                    Logger.getLogger(main.class
+                            .getName()).log(Level.SEVERE, null, ex);
+
                 } catch (Exception ex) {
-                    Logger.getLogger(main.class.getName()).log(Level.SEVERE, null, ex);
+                    Logger.getLogger(main.class
+                            .getName()).log(Level.SEVERE, null, ex);
                 }
             }
         });
