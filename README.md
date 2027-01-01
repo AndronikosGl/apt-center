@@ -14,7 +14,8 @@ Apt Center is a lightweight GUI package manager for the APT backend written in J
 - Option to quit the app
 - Option to control the maximum number of packages to be listed by default from 100 up to 500. (Your choice is saved in the app's preferences)
 - Option to remove or add a repository by name
-- Option to install a .deb file manually from the file picker or by providing path as a commandline argument
+- Option to install a .deb file or more manually from the file picker
+- Option to install a deb file by commandline arguments or from your file manager by right click> open with
   
 **App reliability and safety**
 
