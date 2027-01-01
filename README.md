@@ -30,7 +30,7 @@ Apt Center is a lightweight GUI package manager for the APT backend written in J
 <img src="aptcenter2.png" width="600px">
 <img src="aptcenter1.png" width="600px">
 <img src="deblocal.png" width="600px">
-<img src="with.png" width="600px">
+<img src="with.png" width="500px">
 
 
 
